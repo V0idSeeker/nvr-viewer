@@ -23,7 +23,7 @@ void main() {
 
 class Settings {
   String ddnsId;
-  String manualHost; // optional: overrides DDNS lookup (e.g. 192.168.1.150 on Wi-Fi)
+  String manualHost; // optional plain IP that overrides DDNS (e.g. 192.168.1.150); ignored if not an IP
   String user;
   String password;
   int port;
@@ -103,10 +103,10 @@ class _HomePageState extends State<HomePage> {
   Future<void> _resolve() async {
     final s = _s!;
     final prefs = await SharedPreferences.getInstance();
-    if (s.manualHost.trim().isNotEmpty) {
+    if (isIPv4(s.manualHost)) {
       setState(() {
         _host = s.manualHost.trim();
-        _status = 'Manual host: $_host';
+        _status = 'Local IP override: $_host';
         _reload++;
       });
       return;
@@ -367,10 +367,21 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         );
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(
+        title: const Text('Settings'),
+        actions: const [
+          Center(
+            child: Padding(
+              padding: EdgeInsets.only(right: 16),
+              child: Text('v${String.fromEnvironment('APP_VERSION', defaultValue: 'dev')}'),
+            ),
+          ),
+        ],
+      ),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         field('Hanwha DDNS Product ID', _ddns),
-        field('Manual host (optional)', _host, hint: 'leave empty to use DDNS'),
+        field('Local IP override (leave empty)', _host,
+            hint: 'only a plain IP, e.g. 192.168.1.150 — otherwise DDNS is used'),
         field('NVR user', _user),
         field('NVR password', _pass, obscure: true),
         field('RTSP port', _port, type: TextInputType.number),
