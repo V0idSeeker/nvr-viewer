@@ -62,7 +62,8 @@ void main() {
     final start = DateTime.utc(2026, 12, 23, 8, 0, 0);
     const play = 'PLAY rtsp://h/0/playback/1 RTSP/1.0\r\nCSeq: 4\r\nRange: npt=0.000-\r\n\r\n';
     expect(rewritePlay(play, start),
-        'PLAY rtsp://h/0/playback/1 RTSP/1.0\r\nCSeq: 4\r\nRange: clock=20261223T080000Z-\r\n\r\n');
+        'PLAY rtsp://h/0/playback/1 RTSP/1.0\r\nCSeq: 4\r\n'
+        'Range: clock=20261223T080000Z-20261224T080000Z\r\nOverlap: 0\r\nScale: 1\r\n\r\n');
     const setup = 'SETUP rtsp://h/0 RTSP/1.0\r\nCSeq: 3\r\n\r\n';
     expect(rewritePlay(setup, start), setup);
   });
@@ -88,7 +89,8 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 200));
 
     expect(received.toString(), contains('DESCRIBE rtsp://x/0/playback'));
-    expect(received.toString(), contains('Range: clock=20260102T030405Z-'));
+    expect(received.toString(), contains('Range: clock=20260102T030405Z-20260103T030405Z'));
+    expect(received.toString(), contains('Scale: 1'));
     expect(received.toString(), isNot(contains('npt=')));
     expect(replies.toString(), contains('RTSP/1.0 200 OK'));
 

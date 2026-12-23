@@ -35,13 +35,22 @@ String clockTime(DateTime t) {
   return '${p(u.year, 4)}${p(u.month)}${p(u.day)}T${p(u.hour)}${p(u.minute)}${p(u.second)}Z';
 }
 
-/// Rewrites one RTSP request: if it is PLAY, replace any Range header with the clock range.
+/// Rewrites one RTSP request: if it is PLAY, send iPOLiS's playback headers.
+/// Without "Scale: 1" the NVR only trickles keyframes (~25 KB/s instead of ~160 KB/s).
 String rewritePlay(String request, DateTime start) {
   if (!request.startsWith('PLAY ')) return request;
-  final lines = request.split('\r\n').where((l) => !l.toLowerCase().startsWith('range:')).toList();
+  const drop = ['range:', 'scale:', 'overlap:'];
+  final lines = request
+      .split('\r\n')
+      .where((l) => !drop.any((d) => l.toLowerCase().startsWith(d)))
+      .toList();
   // request ends with "\r\n\r\n" -> two trailing empty strings; insert before them.
   final end = lines.lastIndexWhere((l) => l.isNotEmpty) + 1;
-  lines.insert(end, 'Range: clock=${clockTime(start)}-');
+  lines.insertAll(end, [
+    'Range: clock=${clockTime(start)}-${clockTime(start.add(const Duration(hours: 24)))}',
+    'Overlap: 0',
+    'Scale: 1',
+  ]);
   return lines.join('\r\n');
 }
 
