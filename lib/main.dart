@@ -6,6 +6,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ddns.dart';
+import 'playback_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +28,7 @@ class Settings {
   String user;
   String password;
   int port;
+  int httpPort; // NVR web port, used to open recording-playback sessions
   int camCount;
   int columns; // grid is columns x columns per page
 
@@ -36,6 +38,7 @@ class Settings {
     this.user = 'admin',
     this.password = '',
     this.port = 558,
+    this.httpPort = 80,
     this.camCount = 4,
     this.columns = 2,
   });
@@ -50,6 +53,7 @@ class Settings {
       user: p.getString('user') ?? 'admin',
       password: await _secure.read(key: 'password') ?? '',
       port: p.getInt('port') ?? 558,
+      httpPort: p.getInt('httpPort') ?? 80,
       camCount: p.getInt('camCount') ?? 4,
       columns: p.getInt('columns') ?? 2,
     );
@@ -61,6 +65,7 @@ class Settings {
     await p.setString('manualHost', manualHost);
     await p.setString('user', user);
     await p.setInt('port', port);
+    await p.setInt('httpPort', httpPort);
     await p.setInt('camCount', camCount);
     await p.setInt('columns', columns);
     await _secure.write(key: 'password', value: password);
@@ -187,6 +192,15 @@ class _HomePageState extends State<HomePage> {
                           builder: (_) => FullscreenCam(
                             label: 'Cam ${first + i + 1}',
                             url: s.url(host, first + i),
+                            recordings: () => PlaybackPage(
+                              label: 'Cam ${first + i + 1}',
+                              host: host,
+                              rtspPort: s.port,
+                              httpPort: s.httpPort,
+                              user: s.user,
+                              password: s.password,
+                              channel: first + i,
+                            ),
                           ),
                         )),
                       ),
@@ -275,7 +289,8 @@ class _Status extends StatelessWidget {
 class FullscreenCam extends StatefulWidget {
   final String label;
   final String url;
-  const FullscreenCam({super.key, required this.label, required this.url});
+  final Widget Function() recordings;
+  const FullscreenCam({super.key, required this.label, required this.url, required this.recordings});
   @override
   State<FullscreenCam> createState() => _FullscreenCamState();
 }
@@ -315,6 +330,21 @@ class _FullscreenCamState extends State<FullscreenCam> {
               child: Text(widget.label, style: const TextStyle(color: Colors.white)),
             ),
           ),
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: FilledButton.tonalIcon(
+                icon: const Icon(Icons.history),
+                label: const Text('Recordings'),
+                onPressed: () async {
+                  await _player.stop(); // free bandwidth while watching recordings
+                  if (!context.mounted) return;
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => widget.recordings()));
+                  if (mounted) _player.open(Media(widget.url));
+                },
+              ),
+            ),
+          ),
         ]),
       ),
     );
@@ -337,6 +367,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final _user = TextEditingController(text: s.user);
   late final _pass = TextEditingController(text: s.password);
   late final _port = TextEditingController(text: '${s.port}');
+  late final _httpPort = TextEditingController(text: '${s.httpPort}');
   late final _cams = TextEditingController(text: '${s.camCount}');
   late int _cols = s.columns;
 
@@ -347,6 +378,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ..user = _user.text.trim()
       ..password = _pass.text
       ..port = int.tryParse(_port.text) ?? 558
+      ..httpPort = int.tryParse(_httpPort.text) ?? 80
       ..camCount = (int.tryParse(_cams.text) ?? 4).clamp(1, 64)
       ..columns = _cols;
     await s.save();
@@ -385,6 +417,7 @@ class _SettingsPageState extends State<SettingsPage> {
         field('NVR user', _user),
         field('NVR password', _pass, obscure: true),
         field('RTSP port', _port, type: TextInputType.number),
+        field('HTTP port (recordings)', _httpPort, type: TextInputType.number),
         field('Number of cameras', _cams, type: TextInputType.number),
         Row(children: [
           const Text('Grid per page:  '),

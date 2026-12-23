@@ -13,6 +13,7 @@ dependencies:
   media_kit_video: ^1.2.5
   media_kit_libs_video: ^1.0.5
   http: ^1.2.2
+  crypto: ^3.0.6
   shared_preferences: ^2.3.2
   flutter_secure_storage: ^9.2.2
 
