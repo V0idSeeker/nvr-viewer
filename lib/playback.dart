@@ -45,6 +45,35 @@ String rewritePlay(String request, DateTime start) {
   return lines.join('\r\n');
 }
 
+/// The NVR's playback SDP offers H.264 + JPEG + audio tracks; ffmpeg waits on all of them and
+/// shows nothing. Keep only the H.264 track (and fix Content-Length).
+String filterSdpResponse(String msg) {
+  final end = msg.indexOf('\r\n\r\n');
+  if (end < 0) return msg;
+  final head = msg.substring(0, end);
+  final body = msg.substring(end + 4);
+  final lines = body.split('\r\n');
+  final session = <String>[];
+  final blocks = <List<String>>[];
+  for (final l in lines) {
+    if (l.startsWith('m=')) {
+      blocks.add([l]);
+    } else if (blocks.isEmpty) {
+      session.add(l);
+    } else {
+      blocks.last.add(l);
+    }
+  }
+  final keep = blocks.where((b) => b.any((l) => l.contains('H264'))).take(1).toList();
+  if (keep.isEmpty) return msg;
+  var newBody = [...session, ...keep.first].join('\r\n');
+  if (!newBody.endsWith('\r\n')) newBody += '\r\n';
+  final newHead = head.replaceFirst(
+      RegExp(r'^Content-Length:\s*\d+', caseSensitive: false, multiLine: true),
+      'Content-Length: ${latin1.encode(newBody).length}');
+  return '$newHead\r\n\r\n$newBody';
+}
+
 Map<String, String> _parseKv(String body) => {
       for (final m in RegExp(r'^\s*(\w+)\s*=\s*(\S*)', multiLine: true).allMatches(body)) m[1]!: m[2]!,
     };
@@ -162,7 +191,37 @@ class ClockProxy {
       return;
     }
     _sockets..add(client)..add(nvr);
-    nvr.listen(client.add, onDone: client.destroy, onError: (_) => client.destroy());
+
+    // NVR -> player: until the SDP has gone by, parse whole RTSP responses and strip extra tracks.
+    var sdpDone = false;
+    var rbuf = <int>[];
+    nvr.listen((data) {
+      if (sdpDone) return client.add(data);
+      rbuf.addAll(data);
+      while (!sdpDone) {
+        final text = latin1.decode(rbuf);
+        final end = text.indexOf('\r\n\r\n');
+        if (end < 0) break;
+        final len = int.tryParse(
+                RegExp(r'^Content-Length:\s*(\d+)', caseSensitive: false, multiLine: true)
+                        .firstMatch(text.substring(0, end))
+                        ?.group(1) ??
+                    '0') ??
+            0;
+        if (text.length < end + 4 + len) break;
+        var msg = text.substring(0, end + 4 + len);
+        if (msg.toLowerCase().contains('application/sdp')) {
+          msg = filterSdpResponse(msg);
+          sdpDone = true;
+        }
+        client.add(latin1.encode(msg));
+        rbuf = rbuf.sublist(end + 4 + len);
+      }
+      if (sdpDone && rbuf.isNotEmpty) {
+        client.add(rbuf);
+        rbuf = [];
+      }
+    }, onDone: client.destroy, onError: (_) => client.destroy());
 
     var passthrough = false;
     var buf = <int>[];

@@ -36,6 +36,24 @@ void main() {
     expect(chunked.body, 'rnd_skey = 42\n');
   });
 
+  test('filterSdpResponse keeps only the H264 track of the NVR playback SDP', () {
+    const sdp = 'v=0\r\ni=\r\no=- 1 2 IN IP4 192.168.1.70\r\ns=Media Presentation\r\nc=IN IP4 0.0.0.0\r\n'
+        'b=AS:0\r\nt=0 0\r\na=control:*\r\na=range:npt=now-\r\n'
+        'm=video 0 RTP/AVP 98\r\nb=AS:500\r\na=rtpmap:98 H264/90000\r\na=control:track1\r\n'
+        'm=video 0 RTP/AVP 26\r\nb=AS:500\r\na=rtpmap:26 JPEG/90000\r\na=control:track2\r\n'
+        'm=audio 0 RTP/AVP 0\r\nb=AS:500\r\na=control:track3\r\na=rtpmap:0 PCMU/8000/1\r\n';
+    final msg = 'RTSP/1.0 200 OK\r\nCSeq: 7\r\nContent-Type: application/sdp\r\n'
+        'Content-Length: ${sdp.length}\r\n\r\n$sdp';
+    final out = filterSdpResponse(msg);
+    final body = out.substring(out.indexOf('\r\n\r\n') + 4);
+    expect(body, contains('a=control:track1'));
+    expect(body, isNot(contains('track2')));
+    expect(body, isNot(contains('track3')));
+    expect(body, contains('a=control:*'));
+    expect(out, contains('Content-Length: ${body.length}\r\n'));
+    expect(body, endsWith('\r\n'));
+  });
+
   test('clockTime formats UTC like iPOLiS', () {
     expect(clockTime(DateTime.utc(2026, 12, 23, 8, 52, 43)), '20261223T085243Z');
   });
