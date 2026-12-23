@@ -49,33 +49,68 @@ Map<String, String> _parseKv(String body) => {
       for (final m in RegExp(r'^\s*(\w+)\s*=\s*(\S*)', multiLine: true).allMatches(body)) m[1]!: m[2]!,
     };
 
-Future<String> _digestGet(String host, int port, String path, String user, String password) async {
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-  try {
-    final uri = Uri.parse('http://$host:$port$path');
-    var res = await (await client.getUrl(uri)).close();
-    if (res.statusCode == 401) {
-      final h = res.headers.value('www-authenticate') ?? '';
-      await res.drain<void>();
-      String? f(String k) => RegExp('$k="([^"]*)"').firstMatch(h)?.group(1);
-      final realm = f('realm') ?? '', nonce = f('nonce') ?? '';
-      final qop = (f('qop') ?? '').split(',').map((s) => s.trim()).contains('auth') ? 'auth' : null;
-      final cnonce = Random().nextInt(1 << 31).toRadixString(16);
-      final resp = digestResponse(
-          user: user, password: password, realm: realm, nonce: nonce,
-          method: 'GET', uri: path, qop: qop, cnonce: cnonce);
-      final req = await client.getUrl(uri);
-      req.headers.set('Authorization',
-          'Digest username="$user", realm="$realm", nonce="$nonce", uri="$path", response="$resp"'
-          '${qop != null ? ', qop=auth, nc=00000001, cnonce="$cnonce"' : ''}');
-      res = await req.close();
-    }
-    final body = await res.transform(utf8.decoder).join();
-    if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
-    return body;
-  } finally {
-    client.close(force: true);
+/// Parsed HTTP response. Header names are lower-cased.
+typedef RawResponse = ({int status, Map<String, String> headers, String body});
+
+/// Lenient HTTP/1.1 response parser: the NVR sends header names Dart's HttpClient rejects.
+RawResponse parseRawResponse(List<int> bytes) {
+  final text = latin1.decode(bytes);
+  final split = text.indexOf('\r\n\r\n');
+  final head = split < 0 ? text : text.substring(0, split);
+  var body = split < 0 ? '' : text.substring(split + 4);
+  final lines = head.split('\r\n');
+  final status = int.tryParse(lines.first.split(' ').elementAtOrNull(1) ?? '') ?? 0;
+  final headers = <String, String>{};
+  for (final l in lines.skip(1)) {
+    final i = l.indexOf(':');
+    if (i > 0) headers[l.substring(0, i).trim().toLowerCase()] = l.substring(i + 1).trim();
   }
+  if ((headers['transfer-encoding'] ?? '').toLowerCase().contains('chunked')) {
+    final out = StringBuffer();
+    var rest = body;
+    while (true) {
+      final nl = rest.indexOf('\r\n');
+      if (nl < 0) break;
+      final size = int.tryParse(rest.substring(0, nl).split(';').first.trim(), radix: 16) ?? 0;
+      if (size == 0) break;
+      out.write(rest.substring(nl + 2, min(nl + 2 + size, rest.length)));
+      rest = rest.length > nl + 4 + size ? rest.substring(nl + 4 + size) : '';
+    }
+    body = out.toString();
+  }
+  return (status: status, headers: headers, body: body);
+}
+
+Future<RawResponse> _rawGet(String host, int port, String path, [String? authorization]) async {
+  final s = await Socket.connect(host, port, timeout: const Duration(seconds: 10));
+  try {
+    s.add(latin1.encode('GET $path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n'
+        '${authorization != null ? 'Authorization: $authorization\r\n' : ''}\r\n'));
+    final bytes = <int>[];
+    await s.timeout(const Duration(seconds: 15)).forEach(bytes.addAll);
+    return parseRawResponse(bytes);
+  } finally {
+    s.destroy();
+  }
+}
+
+Future<String> _digestGet(String host, int port, String path, String user, String password) async {
+  var res = await _rawGet(host, port, path);
+  if (res.status == 401) {
+    final h = res.headers['www-authenticate'] ?? '';
+    String? f(String k) => RegExp('$k="([^"]*)"').firstMatch(h)?.group(1);
+    final realm = f('realm') ?? '', nonce = f('nonce') ?? '';
+    final qop = (f('qop') ?? '').split(',').map((s) => s.trim()).contains('auth') ? 'auth' : null;
+    final cnonce = Random().nextInt(1 << 31).toRadixString(16);
+    final resp = digestResponse(
+        user: user, password: password, realm: realm, nonce: nonce,
+        method: 'GET', uri: path, qop: qop, cnonce: cnonce);
+    res = await _rawGet(host, port, path,
+        'Digest username="$user", realm="$realm", nonce="$nonce", uri="$path", response="$resp"'
+        '${qop != null ? ', qop=auth, nc=00000001, cnonce="$cnonce"' : ''}');
+  }
+  if (res.status != 200) throw Exception('NVR HTTP ${res.status}${res.status == 401 ? ' (wrong user/password?)' : ''}');
+  return res.body;
 }
 
 /// Opens a playback session; returns rnd_skey.

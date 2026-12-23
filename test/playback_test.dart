@@ -16,6 +16,18 @@ void main() {
     );
   });
 
+  test('parseRawResponse tolerates bad header names and chunked bodies', () {
+    final plain = parseRawResponse(latin1.encode(
+        'HTTP/1.1 200 OK\r\nBad Header Name: x\r\nContent-Type: text/plain\r\n\r\nid = admin\r\nrnd_skey = 42\r\n'));
+    expect(plain.status, 200);
+    expect(plain.headers['bad header name'], 'x');
+    expect(plain.body, contains('rnd_skey = 42'));
+
+    final chunked = parseRawResponse(latin1.encode(
+        'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nrnd_s\r\n9\r\nkey = 42\n\r\n0\r\n\r\n'));
+    expect(chunked.body, 'rnd_skey = 42\n');
+  });
+
   test('clockTime formats UTC like iPOLiS', () {
     expect(clockTime(DateTime.utc(2026, 12, 23, 8, 52, 43)), '20261223T085243Z');
   });
