@@ -50,15 +50,16 @@ Map<String, String> _parseKv(String body) => {
     };
 
 /// Parsed HTTP response. Header names are lower-cased.
-typedef RawResponse = ({int status, Map<String, String> headers, String body});
+typedef RawResponse = ({int status, Map<String, String> headers, String body, String raw});
 
 /// Lenient HTTP/1.1 response parser: the NVR sends header names Dart's HttpClient rejects.
 RawResponse parseRawResponse(List<int> bytes) {
   final text = latin1.decode(bytes);
-  final split = text.indexOf('\r\n\r\n');
-  final head = split < 0 ? text : text.substring(0, split);
-  var body = split < 0 ? '' : text.substring(split + 4);
-  final lines = head.split('\r\n');
+  // The NVR's CGI ends its headers with a bare "\n\n", not "\r\n\r\n".
+  final sep = RegExp(r'\r?\n\r?\n').firstMatch(text);
+  final head = sep == null ? text : text.substring(0, sep.start);
+  var body = sep == null ? '' : text.substring(sep.end);
+  final lines = head.split(RegExp(r'\r?\n'));
   final status = int.tryParse(lines.first.split(' ').elementAtOrNull(1) ?? '') ?? 0;
   final headers = <String, String>{};
   for (final l in lines.skip(1)) {
@@ -78,7 +79,7 @@ RawResponse parseRawResponse(List<int> bytes) {
     }
     body = out.toString();
   }
-  return (status: status, headers: headers, body: body);
+  return (status: status, headers: headers, body: body, raw: text);
 }
 
 Future<RawResponse> _rawGet(String host, int port, String path, [String? authorization]) async {
@@ -110,7 +111,8 @@ Future<String> _digestGet(String host, int port, String path, String user, Strin
         '${qop != null ? ', qop=auth, nc=00000001, cnonce="$cnonce"' : ''}');
   }
   if (res.status != 200) throw Exception('NVR HTTP ${res.status}${res.status == 401 ? ' (wrong user/password?)' : ''}');
-  return res.body;
+  // Whole reply: the key = value lines are found even if the header/body split is odd.
+  return res.raw;
 }
 
 /// Opens a playback session; returns rnd_skey.
@@ -121,7 +123,9 @@ Future<String> openPlaybackSession(String host, int httpPort, String user, Strin
   final kv = _parseKv(body);
   final sk = kv['rnd_skey'];
   if (kv['is_login_ok'] != '1' || sk == null || sk.isEmpty) {
-    throw Exception('NVR refused playback session (login_ok=${kv['is_login_ok']})');
+    final snippet = body.replaceAll(RegExp(r'\s+'), ' ');
+    throw Exception('NVR refused playback session (login_ok=${kv['is_login_ok']}). '
+        'Reply: ${snippet.substring(0, min(300, snippet.length))}');
   }
   return sk;
 }

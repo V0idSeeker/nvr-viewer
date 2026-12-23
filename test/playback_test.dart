@@ -23,6 +23,14 @@ void main() {
     expect(plain.headers['bad header name'], 'x');
     expect(plain.body, contains('rnd_skey = 42'));
 
+    // NVR CGI style: CRLF server headers, then its own header and a bare "\n\n".
+    final nvr = parseRawResponse(latin1.encode(
+        'HTTP/1.1 200 OK\r\nServer: lighttpd/1.4.32\r\nContent-type: text/plain\n\n'
+        'id = admin\nrnd_skey = 2006605376\nis_login_ok = 1\n'));
+    expect(nvr.status, 200);
+    expect(nvr.body, startsWith('id = admin'));
+    expect(nvr.raw, contains('is_login_ok = 1'));
+
     final chunked = parseRawResponse(latin1.encode(
         'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nrnd_s\r\n9\r\nkey = 42\n\r\n0\r\n\r\n'));
     expect(chunked.body, 'rnd_skey = 42\n');
